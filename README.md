@@ -1,1 +1,53 @@
-# maze-game-02
+[![make.fun](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/3dyulun/maze-game-02/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/3dyulun/maze-game-02/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+
+# Lantern Labyrinth — The Gloaming Vault
+
+Guide the lantern keeper through a new procedural maze on every level. Made for the
+[best maze game bounty](https://make.fun/bounty/best-maze-game-20261212-1200).
+
+## How it plays
+
+- **The way out is locked.** The glowing EXIT portal is marked from the first second,
+  but it needs the **golden key**, hidden on the longest detour in the maze. Key first,
+  exit second, and the objective panel always says which.
+- **A map that fills as you go.** The sidebar map lights up every corridor your lantern
+  has revealed, tracks your explored percentage, and marks the key, the exit and the
+  hounds. Unexplored cells stay dark on the map even though the maze itself stays readable.
+- **A run that is timed and counted.** Score, countdown clock, level, move counter, map
+  percentage and hearts sit in the HUD. Finishing fast, gathering every ember gem and
+  exploring more of the map all pay bonuses on the escape report.
+- **Shadow hounds hunt by pathfinding.** They chase through the corridors, wraiths lurk
+  until you are close, and a wrong turn into a dead end costs a heart. Grab a **star** to
+  flare the lantern: hounds flee for 8 seconds and touching one banishes it for +200.
+- **Tools change the route.** Ember gems reward detours with combo scoring, time crystals
+  add 12 seconds, hearts appear on even levels, and a dash (Space) breaks a chase.
+- **Levels deepen.** Each vault is larger, braided with more escape loops, and patrolled
+  by more and faster hounds.
+
+## Controls
+
+WASD or arrow keys move, click any cell to walk there along the shortest safe route,
+Space dashes, P pauses, R restarts, M mutes. On touch screens, tap a cell to walk
+there or swipe to dash that way.
+
+## Run it
+
+Static files, no build step, no network requests. Serve `game/` with any static server
+and open `index.html` in desktop Chrome. Sound is synthesised with WebAudio.
+
+## Files
+
+- `main.ts` — hands the entry in: copies `game/` and `screenshots/` and writes
+  `dossier.json` with the vendored make.fun library.
+- `game/index.html` — the page; `game/src/` is the game, one job per file:
+  `main.js` (boot, loop, screen flow), `world.js` (rules and state: levels, key and
+  locked exit, gems, hounds, flare, dash, timer, score), `maze.js` (procedural
+  generation, braiding, BFS distances and paths), `render.js` (maze, keeper, hounds,
+  pickups, exit portal, HUD and the filling sidebar map), `input.js` (keyboard,
+  click-to-walk, touch), `particles.js` (sparkles, bursts, floating score),
+  `audio.js` (synth sound), `shots.js` (screenshot staging and the autopilot
+  play-test), `config.js` (layout, palette, difficulty), `random.js` (seeded RNG).
+- `screenshots/` — four real renders of the game (cover first).
+- `vendor/makefun-game.ts` — the kit's library, unchanged.
