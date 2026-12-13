@@ -42,6 +42,7 @@ export const sfx = {
   locked() { tone(196, 0.14, 'square', 0.05); tone(185, 0.18, 'square', 0.05, null, 0.12); },
   gateSlam() { tone(120, 0.22, 'square', 0.07, 55); tone(880, 0.10, 'triangle', 0.03, 440, 0.01); },
   gateOpen() { tone(330, 0.16, 'triangle', 0.035, 520); },
+  rift() { tone(340, 0.34, 'sine', 0.08, 1560); tone(1560, 0.3, 'triangle', 0.05, 520, 0.12); },
   thread() { [1046, 1568].forEach((f, i) => tone(f, 0.14, 'triangle', 0.08, null, i * 0.07)); },
   clear() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.3, 'triangle', 0.09, null, i * 0.11)); },
   over() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.34, 'triangle', 0.09, null, i * 0.16)); },

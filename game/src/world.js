@@ -1,9 +1,11 @@
 // Lantern Labyrinth rules and state: levels, key and locked exit, moon gates that
-// slam shut on a cycle, gems, shadow hounds that hunt by BFS pathfinding, lantern
+// slam shut on a cycle, moon rifts that teleport the keeper, gems, shadow hounds
+// that hunt by BFS pathfinding, lantern
 // flare, dash, timer, score, lives and the filling map.
 import {
   levelSpec, PLAYER_SPEED, PLAYER_RADIUS, DASH_TIME, DASH_COOLDOWN, FLARE_TIME,
   REVEAL_RADIUS, GATE_PERIOD, GATE_OPEN, GATE_WARN, GATE_THREAD_BONUS,
+  RIFT_BONUS, RIFT_COOLDOWN,
 } from './config.js';
 import { makeRng } from './random.js';
 import { generateMaze, bfsDistances, bfsPath, farthestCell, deadEnds, spreadPicks, wallSegments, neighbours } from './maze.js';
@@ -19,6 +21,7 @@ export const G = {
   combo: 0, comboT: 0, shake: 0, flash: 0, banner: '', bannerT: 0, subBanner: '',
   maze: null, segments: [], start: null, exit: null, keyCell: null,
   gates: [], gateMap: new Map(), threaded: 0, gateSfxCd: 0,
+  rifts: [], riftCd: 0, riftsUsed: 0, riftArmed: true,
   player: { x: 0.5, y: 0.5, vx: 0, vy: 0, face: 1, moving: false, cell: null },
   enemies: [], pickups: [], explored: new Set(), walkPath: [], walkTarget: null,
   particles: new Particles(), clearStats: null, lockedHintT: 0, levelTime: 0,
@@ -34,7 +37,7 @@ function banner(text, sub = '', seconds = 2.4) {
 export function startRun(seed) {
   G.seed = seed;
   G.level = 1; G.score = 0; G.lives = 3; G.moves = 0; G.banished = 0; G.time = 0;
-  G.threaded = 0;
+  G.threaded = 0; G.riftsUsed = 0;
   startLevel(1);
   G.screen = 'play';
 }
@@ -62,15 +65,16 @@ export function startLevel(level) {
   }
   G.keyCell = keyCell;
   placeGates(spec, rng, distStart);
+  placeRifts(rng, distStart);
   G.hasKey = false; G.exitOpen = false;
   G.timeLeft = spec.time; G.levelTime = 0;
-  G.flare = 0; G.dashLeft = 0; G.dashCd = 0; G.invuln = 1.2; G.combo = 0;
+  G.flare = 0; G.dashLeft = 0; G.dashCd = 0; G.invuln = 1.2; G.combo = 0; G.riftCd = 0;
   G.explored = new Set();
   G.walkPath = []; G.walkTarget = null;
   G.player.x = G.start.x + 0.5; G.player.y = G.start.y + 0.5;
   G.player.vx = 0; G.player.vy = 0; G.player.face = 1; G.player.cell = G.start;
 
-  const reserved = new Set([G.start, G.exit, keyCell]);
+  const reserved = new Set([G.start, G.exit, keyCell, ...G.rifts.map((r) => r.cell)]);
   const farCells = maze.cells.filter((c) => distStart[c.y * maze.cols + c.x] >= 7 && !reserved.has(c));
   const ends = deadEnds(maze).filter((c) => !reserved.has(c) && distStart[c.y * maze.cols + c.x] >= 3);
   const gemCells = spreadPicks(rng, [...ends, ...farCells], spec.gems, 3);
@@ -221,6 +225,69 @@ function updateGates(dt) {
   }
 }
 
+
+// --- Moon rifts -------------------------------------------------------------
+// A pair of violet portals on opposite sides of the vault. Stepping into one
+// drops the keeper out of its twin; hounds cannot follow, so a rift breaks a
+// chase and shortcuts the long way round. Kept off the key route so riding
+// one is always a choice, never an accident on the obvious path.
+function placeRifts(rng, distStart) {
+  const maze = G.maze;
+  const idx = (c) => c.y * maze.cols + c.x;
+  const degree = (c) => neighbours(maze, c).length;
+  const onRoute = new Set();
+  for (const [from, to] of [[G.start, G.keyCell], [G.keyCell, G.exit]]) {
+    const path = bfsPath(maze, from, to);
+    if (path) for (const c of path) onRoute.add(c);
+  }
+  const candidates = maze.cells.filter((c) =>
+    c !== G.start && c !== G.exit && c !== G.keyCell && !onRoute.has(c)
+    && degree(c) >= 2 && distStart[idx(c)] >= 5);
+  let best = null, bestSep = -1;
+  for (let i = 0; i < 240 && candidates.length >= 2; i++) {
+    const a = candidates[Math.floor(rng() * candidates.length)];
+    const b = candidates[Math.floor(rng() * candidates.length)];
+    if (a === b) continue;
+    const sep = Math.hypot(a.x - b.x, a.y - b.y) + rng() * 2;
+    if (sep > bestSep) { bestSep = sep; best = [a, b]; }
+  }
+  G.rifts = best && bestSep >= maze.cols * 0.5
+    ? best.map((cell, i) => ({
+      cell, x: cell.x + 0.5, y: cell.y + 0.5, twin: 1 - i, phase: rng() * 6,
+    }))
+    : [];
+}
+
+function checkRifts() {
+  if (!G.rifts.length) return;
+  const p = G.player;
+  // Re-arm only once the keeper has stepped clear, so standing in the twin
+  // portal does not bounce them straight back when the cooldown ends.
+  if (!G.riftArmed && G.rifts.every((r) => Math.hypot(r.x - p.x, r.y - p.y) > 0.62)) {
+    G.riftArmed = true;
+  }
+  if (G.riftCd > 0 || !G.riftArmed) return;
+  for (const rift of G.rifts) {
+    if (Math.hypot(rift.x - p.x, rift.y - p.y) >= 0.34) continue;
+    const twin = G.rifts[rift.twin];
+    G.particles.ring(rift.x, rift.y, '#c39bff');
+    G.particles.burst(rift.x, rift.y, '#9a7bff', 26, 2.6, 0.8);
+    p.x = twin.x; p.y = twin.y; p.cell = twin.cell;
+    G.walkPath = []; G.walkTarget = null;
+    G.riftCd = RIFT_COOLDOWN;
+    G.riftArmed = false;
+    G.invuln = Math.max(G.invuln, 1.6);
+    G.riftsUsed++;
+    addScore(RIFT_BONUS, twin.x, twin.y - 0.45, `RIFT! +${RIFT_BONUS}`);
+    G.particles.ring(twin.x, twin.y, '#c39bff');
+    G.particles.burst(twin.x, twin.y, '#c39bff', 30, 2.8, 0.9);
+    if (G.riftsUsed === 1) banner('MOON RIFT', 'Hounds cannot follow you through.');
+    sfx.rift();
+    reveal();
+    return;
+  }
+}
+
 export function playerCell() {
   const cx = Math.max(0, Math.min(G.maze.cols - 1, Math.floor(G.player.x)));
   const cy = Math.max(0, Math.min(G.maze.rows - 1, Math.floor(G.player.y)));
@@ -333,11 +400,11 @@ function hurt() {
   if (G.lives <= 0) { gameOver('The shadows caught the lantern keeper.'); return; }
   banner('CAUGHT!', `${G.lives} ${G.lives === 1 ? 'heart' : 'hearts'} left. The lantern flares and scatters them.`);
   G.walkPath = []; G.walkTarget = null;
-  G.invuln = 3;
+  G.invuln = 4;
   // The keeper keeps their ground and progress; nearby hounds are scattered home, stunned.
   for (const e of G.enemies) {
-    if (Math.hypot(e.x - G.player.x, e.y - G.player.y) < 5) {
-      e.x = e.home.x + 0.5; e.y = e.home.y + 0.5; e.cell = e.home; e.path = []; e.stun = 2;
+    if (Math.hypot(e.x - G.player.x, e.y - G.player.y) < 6.5) {
+      e.x = e.home.x + 0.5; e.y = e.home.y + 0.5; e.cell = e.home; e.path = []; e.stun = 2.5;
     }
   }
   reveal();
@@ -361,7 +428,7 @@ function levelClear() {
   G.clearStats = {
     level: G.level, timeLeft: Math.ceil(G.timeLeft), timeBonus, gemBonus, mapBonus,
     gemsGot: G.gemsGot, gemsTotal: G.gemsTotal, map: exploredPct(),
-    moves: G.moves, score: G.score, threaded: G.threaded,
+    moves: G.moves, score: G.score, threaded: G.threaded, riftsUsed: G.riftsUsed,
   };
   G.screen = 'clear';
   G.particles.ring(G.exit.x + 0.5, G.exit.y + 0.5, '#5ee08a');
@@ -394,7 +461,7 @@ function updateEnemies(dt) {
           const near = Math.abs(cell.x - e.cell.x) + Math.abs(cell.y - e.cell.y);
           if (near <= 9 && d > bestD) { bestD = d; goal = cell; }
         }
-      } else if (distFromPlayer[e.cell.y * G.maze.cols + e.cell.x] > (e.kind === 'wraith' ? 7 : 9)) {
+      } else if (distFromPlayer[e.cell.y * G.maze.cols + e.cell.x] > (e.kind === 'wraith' ? 6 : 8)) {
         // Out of scent range a hound patrols its own corridors instead of beelining
         // across the whole vault, so the hunt stays fair and readable.
         const options = neighbours(G.maze, e.cell, passable);
@@ -442,6 +509,7 @@ export function update(dt) {
   if (G.dashCd > 0) G.dashCd -= dt;
   if (G.lockedHintT > 0) G.lockedHintT -= dt;
   if (G.comboT > 0) { G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; }
+  if (G.riftCd > 0) G.riftCd -= dt;
 
   const p = G.player;
   const mv = moveVector();
@@ -499,6 +567,7 @@ export function update(dt) {
     p.cell = cell; G.moves++;
   }
   reveal();
+  checkRifts();
 
   for (const pickup of G.pickups) {
     if (!pickup.taken && Math.hypot(pickup.x - p.x, pickup.y - p.y) < 0.46) collect(pickup);

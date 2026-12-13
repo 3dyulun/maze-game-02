@@ -63,7 +63,9 @@ export class Particles {
     ctx.font = `900 ${Math.max(14, cellPx * 0.46)}px system-ui, sans-serif`;
     for (const t of this.texts) {
       const k = 1 - t.age / t.life;
-      const [sx, sy] = project(t.x, t.y);
+      const [rawX, sy] = project(t.x, t.y);
+      const half = ctx.measureText(t.text).width / 2 + 6;
+      const sx = Math.max(half, Math.min(1280 - half, rawX));
       ctx.globalAlpha = Math.min(1, k * 1.6);
       ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,12,30,0.85)';
       ctx.strokeText(t.text, sx, sy);
