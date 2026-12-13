@@ -53,26 +53,28 @@ export function generateMaze(cols, rows, rng, braid = 0.12) {
   return { cols, rows, cells, at };
 }
 
-export function neighbours(maze, cell) {
+// Open passages out of a cell. The optional pass(cell, next) predicate lets the
+// world hide passages a closed moon gate currently blocks.
+export function neighbours(maze, cell, pass = null) {
   const out = [];
   for (const d of DIRS) {
     if (!cell[d.wall]) {
       const next = maze.at(cell.x + d.dx, cell.y + d.dy);
-      if (next) out.push(next);
+      if (next && (!pass || pass(cell, next))) out.push(next);
     }
   }
   return out;
 }
 
-// Breadth-first distances from one cell; -1 means unreachable (never happens in a carved maze).
-export function bfsDistances(maze, start) {
+// Breadth-first distances from one cell; -1 means unreachable.
+export function bfsDistances(maze, start, pass = null) {
   const dist = new Int32Array(maze.cols * maze.rows).fill(-1);
   const queue = [start];
   dist[start.y * maze.cols + start.x] = 0;
   for (let head = 0; head < queue.length; head++) {
     const cur = queue[head];
     const d0 = dist[cur.y * maze.cols + cur.x];
-    for (const next of neighbours(maze, cur)) {
+    for (const next of neighbours(maze, cur, pass)) {
       const i = next.y * maze.cols + next.x;
       if (dist[i] === -1) { dist[i] = d0 + 1; queue.push(next); }
     }
@@ -81,7 +83,7 @@ export function bfsDistances(maze, start) {
 }
 
 // Shortest cell path from start to goal, both included, or null.
-export function bfsPath(maze, start, goal) {
+export function bfsPath(maze, start, goal, pass = null) {
   if (start === goal) return [start];
   const prev = new Int32Array(maze.cols * maze.rows).fill(-2);
   const queue = [start];
@@ -89,7 +91,7 @@ export function bfsPath(maze, start, goal) {
   for (let head = 0; head < queue.length; head++) {
     const cur = queue[head];
     if (cur === goal) break;
-    for (const next of neighbours(maze, cur)) {
+    for (const next of neighbours(maze, cur, pass)) {
       const i = next.y * maze.cols + next.x;
       if (prev[i] === -2) { prev[i] = cur.y * maze.cols + cur.x; queue.push(next); }
     }

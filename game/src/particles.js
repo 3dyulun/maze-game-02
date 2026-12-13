@@ -60,7 +60,7 @@ export class Particles {
     }
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
-    ctx.font = `800 ${Math.max(13, cellPx * 0.42)}px system-ui, sans-serif`;
+    ctx.font = `900 ${Math.max(14, cellPx * 0.46)}px system-ui, sans-serif`;
     for (const t of this.texts) {
       const k = 1 - t.age / t.life;
       const [sx, sy] = project(t.x, t.y);

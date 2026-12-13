@@ -12,6 +12,13 @@ Guide the lantern keeper through a new procedural maze on every level. Made for 
 - **The way out is locked.** The glowing EXIT portal is marked from the first second,
   but it needs the **golden key**, hidden on the longest detour in the maze. Key first,
   exit second, and the objective panel always says which.
+- **Moon gates turn on a cycle.** Portcullis gates guard the shortcut passages and
+  slam shut on a nine-second cycle, blocking keeper and hounds alike. The crescent
+  medallion counts the state down: teal open, amber warning, red shut. Wait for a
+  gate, take the long way round, or slip through in the amber warning to **thread**
+  it for +75. A gate never slams on anyone standing in its doorway, and a shut gate
+  is a wall a hunting hound has to route around, so timing one can save your life.
+  The map marks every gate as a diamond in its state colour.
 - **A map that fills as you go.** The sidebar map lights up every corridor your lantern
   has revealed, tracks your explored percentage, and marks the key, the exit and the
   hounds. Unexplored cells stay dark on the map even though the maze itself stays readable.
@@ -43,11 +50,12 @@ and open `index.html` in desktop Chrome. Sound is synthesised with WebAudio.
   `dossier.json` with the vendored make.fun library.
 - `game/index.html` — the page; `game/src/` is the game, one job per file:
   `main.js` (boot, loop, screen flow), `world.js` (rules and state: levels, key and
-  locked exit, gems, hounds, flare, dash, timer, score), `maze.js` (procedural
-  generation, braiding, BFS distances and paths), `render.js` (maze, keeper, hounds,
-  pickups, exit portal, HUD and the filling sidebar map), `input.js` (keyboard,
-  click-to-walk, touch), `particles.js` (sparkles, bursts, floating score),
-  `audio.js` (synth sound), `shots.js` (screenshot staging and the autopilot
-  play-test), `config.js` (layout, palette, difficulty), `random.js` (seeded RNG).
+  locked exit, moon gates and their cycle, gems, hounds, flare, dash, timer, score),
+  `maze.js` (procedural generation, braiding, BFS distances and paths, gate-aware
+  passability), `render.js` (maze, keeper, hounds, pickups, exit portal, moon gates,
+  HUD and the filling sidebar map), `input.js` (keyboard, click-to-walk, touch),
+  `particles.js` (sparkles, bursts, floating score), `audio.js` (synth sound),
+  `shots.js` (screenshot staging and the autopilot play-test), `config.js` (layout,
+  palette, difficulty, gate timing), `random.js` (seeded RNG).
 - `screenshots/` — four real renders of the game (cover first).
 - `vendor/makefun-game.ts` — the kit's library, unchanged.

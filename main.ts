@@ -4,7 +4,8 @@
 // game/ and screenshots/ from beside this file to /output and writes /output/dossier.json, the
 // summary the judge reads, with the vendored make.fun library. The game: guide the lantern keeper
 // through a procedural maze, find the golden key, unlock the glowing exit and escape before the
-// clock runs out, while shadow hounds hunt by pathfinding and a sidebar map fills as you explore.
+// clock runs out, while shadow hounds hunt by pathfinding, moon gates slam shut on a cycle across
+// the shortcut passages, and a sidebar map fills as you explore.
 // Put your 3 or 4 PNG or JPEG screenshots in screenshots/ (the first by name is the cover) and run it.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.

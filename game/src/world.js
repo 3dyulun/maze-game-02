@@ -1,6 +1,10 @@
-// Lantern Labyrinth rules and state: levels, key and locked exit, gems, shadow hounds
-// that hunt by BFS pathfinding, lantern flare, dash, timer, score, lives and the filling map.
-import { levelSpec, PLAYER_SPEED, PLAYER_RADIUS, DASH_TIME, DASH_COOLDOWN, FLARE_TIME, REVEAL_RADIUS } from './config.js';
+// Lantern Labyrinth rules and state: levels, key and locked exit, moon gates that
+// slam shut on a cycle, gems, shadow hounds that hunt by BFS pathfinding, lantern
+// flare, dash, timer, score, lives and the filling map.
+import {
+  levelSpec, PLAYER_SPEED, PLAYER_RADIUS, DASH_TIME, DASH_COOLDOWN, FLARE_TIME,
+  REVEAL_RADIUS, GATE_PERIOD, GATE_OPEN, GATE_WARN, GATE_THREAD_BONUS,
+} from './config.js';
 import { makeRng } from './random.js';
 import { generateMaze, bfsDistances, bfsPath, farthestCell, deadEnds, spreadPicks, wallSegments, neighbours } from './maze.js';
 import { Particles } from './particles.js';
@@ -14,6 +18,7 @@ export const G = {
   hasKey: false, exitOpen: false, flare: 0, dashLeft: 0, dashCd: 0, invuln: 0,
   combo: 0, comboT: 0, shake: 0, flash: 0, banner: '', bannerT: 0, subBanner: '',
   maze: null, segments: [], start: null, exit: null, keyCell: null,
+  gates: [], gateMap: new Map(), threaded: 0, gateSfxCd: 0,
   player: { x: 0.5, y: 0.5, vx: 0, vy: 0, face: 1, moving: false, cell: null },
   enemies: [], pickups: [], explored: new Set(), walkPath: [], walkTarget: null,
   particles: new Particles(), clearStats: null, lockedHintT: 0, levelTime: 0,
@@ -29,6 +34,7 @@ function banner(text, sub = '', seconds = 2.4) {
 export function startRun(seed) {
   G.seed = seed;
   G.level = 1; G.score = 0; G.lives = 3; G.moves = 0; G.banished = 0; G.time = 0;
+  G.threaded = 0;
   startLevel(1);
   G.screen = 'play';
 }
@@ -55,6 +61,7 @@ export function startLevel(level) {
     if (dS > 5 && detour > keyScore) { keyScore = detour; keyCell = cell; }
   }
   G.keyCell = keyCell;
+  placeGates(spec, rng, distStart);
   G.hasKey = false; G.exitOpen = false;
   G.timeLeft = spec.time; G.levelTime = 0;
   G.flare = 0; G.dashLeft = 0; G.dashCd = 0; G.invuln = 1.2; G.combo = 0;
@@ -91,7 +98,127 @@ export function startLevel(level) {
     stun: 0, face: -1, kind: i % 3 === 2 ? 'wraith' : 'hound',
   }));
   reveal();
-  banner(`LEVEL ${level}`, level === 1 ? 'Find the golden key, then reach the EXIT' : 'The labyrinth deepens. Key first, exit second.');
+  banner(`LEVEL ${level}`, level === 1
+    ? 'Find the golden key. Moon gates slam shut on a cycle.'
+    : `The labyrinth deepens. ${G.gates.length} moon gates turn. Key first, exit second.`);
+}
+
+// --- Moon gates -------------------------------------------------------------
+// Portcullis gates on shortcut passages. Each cycles open, amber warning, then
+// slammed shut, blocking keeper and hounds alike, so a route is a timing
+// decision: wait for the gate, take the long way round, or thread it as it
+// closes for a bonus. A gate never slams on anyone standing in its doorway,
+// and placement keeps the maze connected even with every gate shut.
+
+function edgeKey(a, b) {
+  const ia = a.y * G.maze.cols + a.x, ib = b.y * G.maze.cols + b.x;
+  return ia < ib ? `${ia}-${ib}` : `${ib}-${ia}`;
+}
+
+export function gateBetween(a, b) {
+  if (!a || !b) return null;
+  return G.gateMap.get(edgeKey(a, b)) || null;
+}
+
+// state: 'open' | 'warn' (closing soon, still passable) | 'closed'.
+// frac: progress through the current state, for the countdown arc.
+export function gatePhase(gate) {
+  const t = ((gate.clock % GATE_PERIOD) + GATE_PERIOD) % GATE_PERIOD;
+  if (t < GATE_OPEN - GATE_WARN) return { state: 'open', frac: t / (GATE_OPEN - GATE_WARN) };
+  if (t < GATE_OPEN) return { state: 'warn', frac: (t - (GATE_OPEN - GATE_WARN)) / GATE_WARN };
+  return { state: 'closed', frac: (t - GATE_OPEN) / (GATE_PERIOD - GATE_OPEN) };
+}
+
+// Pathfinding predicate: a passage is passable unless its moon gate is shut.
+export function passable(a, b) {
+  const gate = gateBetween(a, b);
+  return !gate || gatePhase(gate).state !== 'closed';
+}
+
+export function passableNeighbours(cell) {
+  return neighbours(G.maze, cell, passable);
+}
+
+function placeGates(spec, rng, distStart) {
+  const maze = G.maze;
+  const idx = (c) => c.y * maze.cols + c.x;
+  const degree = (c) => neighbours(maze, c).length;
+  // Passages on the key route are worth gating: they force the timing choice.
+  const onRoute = new Set();
+  for (const [from, to] of [[G.start, G.keyCell], [G.keyCell, G.exit]]) {
+    const path = bfsPath(maze, from, to);
+    if (path) for (let i = 0; i + 1 < path.length; i++) onRoute.add(edgeKey(path[i], path[i + 1]));
+  }
+  const candidates = [];
+  for (const a of maze.cells) {
+    for (const b of neighbours(maze, a)) {
+      if (idx(a) > idx(b)) continue; // each passage once
+      if (a === G.start || b === G.start || a === G.exit || b === G.exit) continue;
+      if (a === G.keyCell || b === G.keyCell) continue;
+      if (degree(a) < 2 || degree(b) < 2) continue;
+      if (Math.min(distStart[idx(a)], distStart[idx(b)]) < 4) continue;
+      candidates.push({ a, b, score: rng() * 2 + (onRoute.has(edgeKey(a, b)) ? 4 : 0) });
+    }
+  }
+  candidates.sort((p, q) => q.score - p.score);
+  const chosen = [];
+  const blocked = new Set();
+  for (const cand of candidates) {
+    if (chosen.length >= spec.gates) break;
+    const x = (cand.a.x + cand.b.x) / 2 + 0.5;
+    const y = (cand.a.y + cand.b.y) / 2 + 0.5;
+    if (chosen.some((g) => Math.abs(g.x - x) + Math.abs(g.y - y) < 4)) continue;
+    blocked.add(edgeKey(cand.a, cand.b));
+    const dist = bfsDistances(maze, G.start, (u, v) => !blocked.has(edgeKey(u, v)));
+    if (!dist.every((d) => d >= 0)) { blocked.delete(edgeKey(cand.a, cand.b)); continue; }
+    chosen.push({
+      a: cand.a, b: cand.b, x, y,
+      vertical: cand.a.y === cand.b.y, // passage runs east-west, bars hang in a vertical plane
+      clock: (chosen.length * 2.3 + rng() * 1.5) % GATE_PERIOD,
+      openAmount: 1, held: false,
+    });
+  }
+  for (const gate of chosen) gate.openAmount = gatePhase(gate).state === 'closed' ? 0 : 1;
+  G.gates = chosen;
+  G.gateMap = new Map(chosen.map((g) => [edgeKey(g.a, g.b), g]));
+}
+
+// The segment a shut gate blocks, in cell coordinates.
+export function gateSegment(gate) {
+  return gate.vertical
+    ? [gate.x, gate.a.y, gate.x, gate.a.y + 1]
+    : [gate.a.x, gate.y, gate.a.x + 1, gate.y];
+}
+
+function doorwayOccupied(gate) {
+  const [x1, y1, x2, y2] = gateSegment(gate);
+  const near = (px, py) => {
+    const dx = x2 - x1, dy = y2 - y1;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t)) < 0.42;
+  };
+  if (near(G.player.x, G.player.y)) return true;
+  return G.enemies.some((e) => e.stun <= 0 && near(e.x, e.y));
+}
+
+function updateGates(dt) {
+  if (G.gateSfxCd > 0) G.gateSfxCd -= dt;
+  for (const gate of G.gates) {
+    const before = gatePhase(gate).state;
+    const nextT = (((gate.clock + dt) % GATE_PERIOD) + GATE_PERIOD) % GATE_PERIOD;
+    const wouldSlam = before !== 'closed' && nextT >= GATE_OPEN;
+    gate.held = wouldSlam && doorwayOccupied(gate);
+    if (!gate.held) gate.clock += dt;
+    const after = gatePhase(gate).state;
+    const target = after === 'closed' ? 0 : 1;
+    const delta = target - gate.openAmount;
+    gate.openAmount += Math.sign(delta) * Math.min(Math.abs(delta), dt * 2.4);
+    if (G.screen === 'play' && before !== after && G.gateSfxCd <= 0
+      && Math.hypot(gate.x - G.player.x, gate.y - G.player.y) < 5.5) {
+      if (after === 'closed') { sfx.gateSlam(); G.gateSfxCd = 0.4; }
+      else if (after === 'open') { sfx.gateOpen(); G.gateSfxCd = 0.4; }
+    }
+  }
 }
 
 export function playerCell() {
@@ -118,9 +245,14 @@ export function exploredPct() {
 }
 
 // Circle versus wall segments, pushed out along the closest point normal.
+// A shut moon gate adds its segment, so it blocks like a wall until it lifts.
 function collide(p, radius) {
+  const segments = [...G.segments];
+  for (const gate of G.gates) {
+    if (gatePhase(gate).state === 'closed') segments.push(gateSegment(gate));
+  }
   for (let pass = 0; pass < 3; pass++) {
-    for (const [x1, y1, x2, y2] of G.segments) {
+    for (const [x1, y1, x2, y2] of segments) {
       if (Math.max(x1, x2) < p.x - 1 || Math.min(x1, x2) > p.x + 1) continue;
       if (Math.max(y1, y2) < p.y - 1 || Math.min(y1, y2) > p.y + 1) continue;
       const dx = x2 - x1, dy = y2 - y1;
@@ -144,7 +276,7 @@ function collide(p, radius) {
 
 export function walkTo(cell) {
   if (!cell || G.screen !== 'play') return;
-  const path = bfsPath(G.maze, playerCell(), cell);
+  const path = bfsPath(G.maze, playerCell(), cell, passable);
   if (path && path.length > 1) {
     G.walkPath = path.slice(1);
     G.walkTarget = cell;
@@ -229,7 +361,7 @@ function levelClear() {
   G.clearStats = {
     level: G.level, timeLeft: Math.ceil(G.timeLeft), timeBonus, gemBonus, mapBonus,
     gemsGot: G.gemsGot, gemsTotal: G.gemsTotal, map: exploredPct(),
-    moves: G.moves, score: G.score,
+    moves: G.moves, score: G.score, threaded: G.threaded,
   };
   G.screen = 'clear';
   G.particles.ring(G.exit.x + 0.5, G.exit.y + 0.5, '#5ee08a');
@@ -247,7 +379,7 @@ export function nextLevel() {
 
 function updateEnemies(dt) {
   const pc = playerCell();
-  const distFromPlayer = bfsDistances(G.maze, pc);
+  const distFromPlayer = bfsDistances(G.maze, pc, passable);
   for (const e of G.enemies) {
     if (e.stun > 0) { e.stun -= dt; continue; }
     e.repath -= dt;
@@ -265,14 +397,17 @@ function updateEnemies(dt) {
       } else if (distFromPlayer[e.cell.y * G.maze.cols + e.cell.x] > (e.kind === 'wraith' ? 7 : 9)) {
         // Out of scent range a hound patrols its own corridors instead of beelining
         // across the whole vault, so the hunt stays fair and readable.
-        const options = neighbours(G.maze, e.cell);
+        const options = neighbours(G.maze, e.cell, passable);
         goal = options[Math.floor(Math.random() * options.length)] || pc;
       }
-      const path = bfsPath(G.maze, e.cell, goal);
+      const path = bfsPath(G.maze, e.cell, goal, passable);
       e.path = path ? path.slice(1) : [];
     }
     if (!e.path.length) continue;
     const target = e.path[0];
+    // A gate that slammed since the path was planned bars the way: wait or reroute.
+    const gate = gateBetween(e.cell, target);
+    if (gate && gatePhase(gate).state === 'closed') { e.repath = Math.min(e.repath, 0.2); continue; }
     const tx = target.x + 0.5, ty = target.y + 0.5;
     const dx = tx - e.x, dy = ty - e.y;
     const d = Math.hypot(dx, dy);
@@ -292,6 +427,7 @@ export function update(dt) {
   if (G.bannerT > 0) G.bannerT -= dt;
   if (G.shake > 0) G.shake -= dt;
   if (G.flash > 0) G.flash -= dt;
+  if (G.screen === 'play' || G.screen === 'title') updateGates(dt);
   if (G.screen !== 'play') return;
 
   G.levelTime += dt;
@@ -315,10 +451,21 @@ export function update(dt) {
     vx = mv.x; vy = mv.y;
   } else if (G.walkPath.length) {
     const target = G.walkPath[0];
-    const dx = target.x + 0.5 - p.x, dy = target.y + 0.5 - p.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 0.09) G.walkPath.shift();
-    else { vx = dx / d; vy = dy / d; }
+    const gate = gateBetween(playerCell(), target);
+    if (gate && gatePhase(gate).state === 'closed') {
+      // The gate slammed since the route was planned: reroute if a way round
+      // exists, otherwise wait at the bars for it to lift.
+      const alt = G.walkTarget ? bfsPath(G.maze, playerCell(), G.walkTarget, passable) : null;
+      if (alt && alt.length > 1 && alt[1] !== target) G.walkPath = alt.slice(1);
+      else { vx = 0; vy = 0; }
+    }
+    if (!vx && !vy && G.walkPath.length) {
+      const next = G.walkPath[0];
+      const dx = next.x + 0.5 - p.x, dy = next.y + 0.5 - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d < 0.09) G.walkPath.shift();
+      else if (!(gate && gatePhase(gate).state === 'closed' && next === target)) { vx = dx / d; vy = dy / d; }
+    }
     if (!G.walkPath.length) G.walkTarget = null;
   }
   if (input.dashQueued) {
@@ -340,7 +487,17 @@ export function update(dt) {
     if (Math.random() < 0.75) G.particles.trail(p.x, p.y + 0.18, G.flare > 0 ? '#ffe9a3' : '#ffb35c');
   }
   const cell = playerCell();
-  if (cell !== p.cell) { p.cell = cell; G.moves++; }
+  if (cell !== p.cell) {
+    // Slipping through a moon gate in its amber warning pays the threading bonus.
+    const gate = gateBetween(p.cell, cell);
+    if (gate && gatePhase(gate).state === 'warn') {
+      G.threaded++;
+      addScore(GATE_THREAD_BONUS, gate.x, gate.y - 0.4, `THREADED! +${GATE_THREAD_BONUS}`);
+      G.particles.burst(gate.x, gate.y, '#2effd2', 22, 2.4, 0.8);
+      sfx.thread();
+    }
+    p.cell = cell; G.moves++;
+  }
   reveal();
 
   for (const pickup of G.pickups) {
